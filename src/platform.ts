@@ -87,6 +87,7 @@ export class DreameFP10Platform implements DynamicPlatformPlugin {
 
     accessory.context.device = device;
 
+    let matterUuid: string | undefined;
     const fp10Accessory = new DreameFP10PlatformAccessory(
       this.log,
       this.api,
@@ -95,7 +96,9 @@ export class DreameFP10Platform implements DynamicPlatformPlugin {
       device,
       this.scanInterval,
       async state => {
-        await updateMatterStateForAccessory(this.api, device, state);
+        if (matterUuid) {
+          await updateMatterStateForAccessory(this.api, device, state);
+        }
       },
     );
     this.activeAccessories.push(fp10Accessory);
@@ -113,7 +116,7 @@ export class DreameFP10Platform implements DynamicPlatformPlugin {
     await fp10Accessory.start();
 
     if (enabledMatter) {
-      await registerMatterAccessory(
+      matterUuid = await registerMatterAccessory(
         this.log,
         this.api,
         PLUGIN_NAME,

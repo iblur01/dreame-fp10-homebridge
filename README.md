@@ -52,10 +52,12 @@ For a child bridge, enable Matter in the platform `_bridge` config. For the main
 bridge, enable it in the top-level `bridge` config. Homebridge publishes the
 Matter pairing code/QR during startup.
 
-The Matter accessory is registered as `AirPurifier` when Homebridge exposes that
-Matter device type, with a fallback to `Fan`. It publishes clusters for on/off,
-fan control, air quality, PM2.5, TVOC, temperature, humidity, HEPA filter and
-activated carbon filter monitoring.
+Homebridge 2.0.2 currently exposes `Fan`, `AirQualitySensor`,
+`TemperatureSensor`, and `HumiditySensor`, but not `AirPurifier`, TVOC, HEPA
+filter monitoring, or activated carbon filter monitoring through its Matter
+plugin API. The plugin therefore publishes a Matter `Fan` with child sensor
+endpoints for air quality, temperature, and humidity. The richer purifier/filter
+data remains available through HAP.
 
 ## HAP Mapping
 

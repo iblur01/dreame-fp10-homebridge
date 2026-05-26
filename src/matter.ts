@@ -11,8 +11,23 @@ interface MatterRegistration {
   manufacturer: string;
   model: string;
   serialNumber: string;
+  context: Record<string, unknown>;
   clusters: Record<string, unknown>;
+  parts?: Array<{
+    id: string;
+    displayName: string;
+    deviceType: unknown;
+    clusters: Record<string, unknown>;
+  }>;
   handlers?: Record<string, Record<string, (...args: never[]) => Promise<void>>>;
+}
+
+interface MatterApiFacade {
+  uuid: { generate(value: string): string };
+  deviceTypes: Record<string, unknown>;
+  registerPlatformAccessories(pluginName: string, platformName: string, accessories: MatterRegistration[]): Promise<void>;
+  updateAccessoryState(uuid: string, cluster: string, attributes: Record<string, unknown>, partId?: string): Promise<void>;
+  getAccessoryState(uuid: string, cluster: string, partId?: string): Promise<Record<string, unknown> | undefined>;
 }
 
 export function matterSupported(api: API): boolean {
@@ -26,17 +41,12 @@ export async function registerMatterAccessory(
   platformName: string,
   device: DreameDevice,
   hapAccessory: DreameFP10PlatformAccessory,
-): Promise<void> {
+): Promise<string | undefined> {
   if (!matterSupported(api)) {
-    return;
+    return undefined;
   }
 
-  const matter = api.matter as unknown as {
-    uuid: { generate(value: string): string };
-    deviceTypes: Record<string, unknown>;
-    registerPlatformAccessories(pluginName: string, platformName: string, accessories: MatterRegistration[]): Promise<void>;
-    updateAccessoryState(uuid: string, cluster: string, attributes: Record<string, unknown>): Promise<void>;
-  };
+  const matter = api.matter as unknown as MatterApiFacade;
 
   const did = String(device.did);
   const uuid = matter.uuid.generate(`dreame-fp10:${did}`);
@@ -50,27 +60,29 @@ export async function registerMatterAccessory(
   const accessory: MatterRegistration = {
     UUID: uuid,
     displayName,
-    deviceType: matter.deviceTypes.AirPurifier ?? matter.deviceTypes.Fan,
+    deviceType: matter.deviceTypes.Fan,
     manufacturer: 'Dreame',
     model,
     serialNumber: did,
-    clusters: stateToMatterClusters(hapAccessory.getState()),
+    context: { did },
+    clusters: fanMatterClusters(hapAccessory.getState()),
+    parts: sensorMatterParts(matter, hapAccessory.getState()),
     handlers: {
       onOff: {
         on: async () => {
           await hapAccessory.setPower(true);
-          await updateMatterState(matter, uuid, hapAccessory.getState());
+          await updateMatterState(log, matter, uuid, hapAccessory.getState());
         },
         off: async () => {
           await hapAccessory.setPower(false);
-          await updateMatterState(matter, uuid, hapAccessory.getState());
+          await updateMatterState(log, matter, uuid, hapAccessory.getState());
         },
       },
       fanControl: {
         fanModeChange: async (request: unknown) => {
           const mode = Number((request as { fanMode?: number }).fanMode);
           await hapAccessory.setMode(mode === 0 ? FP10_MODE_AUTO : FP10_MODE_MANUAL);
-          await updateMatterState(matter, uuid, hapAccessory.getState());
+          await updateMatterState(log, matter, uuid, hapAccessory.getState());
         },
         percentSettingChange: async (request: unknown) => {
           const percent = Number((request as { percentSetting?: number }).percentSetting ?? 0);
@@ -79,14 +91,21 @@ export async function registerMatterAccessory(
           } else {
             await hapAccessory.setManualSpeed(Math.round(percent / 10));
           }
-          await updateMatterState(matter, uuid, hapAccessory.getState());
+          await updateMatterState(log, matter, uuid, hapAccessory.getState());
         },
       },
     },
   };
 
   await matter.registerPlatformAccessories(pluginName, platformName, [accessory]);
+  const ready = await waitForMatterAccessory(matter, uuid);
+  if (!ready) {
+    log.warn('Matter accessory %s was not visible after registration; Matter updates are disabled for now.', displayName);
+    return undefined;
+  }
+
   log.info('Registered Matter accessory for %s', displayName);
+  return uuid;
 }
 
 export async function updateMatterStateForAccessory(
@@ -97,14 +116,16 @@ export async function updateMatterStateForAccessory(
   if (!matterSupported(api)) {
     return;
   }
-  const matter = api.matter as unknown as {
-    uuid: { generate(value: string): string };
-    updateAccessoryState(uuid: string, cluster: string, attributes: Record<string, unknown>): Promise<void>;
-  };
-  await updateMatterState(matter, matter.uuid.generate(`dreame-fp10:${String(device.did)}`), state);
+  const matter = api.matter as unknown as MatterApiFacade;
+  await updateMatterState(
+    undefined,
+    matter,
+    matter.uuid.generate(`dreame-fp10:${String(device.did)}`),
+    state,
+  );
 }
 
-function stateToMatterClusters(state: FP10State): Record<string, unknown> {
+function fanMatterClusters(state: FP10State): Record<string, unknown> {
   return {
     onOff: {
       onOff: state.power === FP10_POWER_ON,
@@ -115,40 +136,104 @@ function stateToMatterClusters(state: FP10State): Record<string, unknown> {
       percentSetting: state.power === FP10_POWER_ON ? (state.fanSpeed ?? 0) * 10 : 0,
       percentCurrent: state.power === FP10_POWER_ON ? (state.fanSpeed ?? 0) * 10 : 0,
     },
-    airQuality: {
-      airQuality: matterAirQuality(state.pm25),
-    },
-    pm25ConcentrationMeasurement: {
-      measuredValue: state.pm25,
-    },
-    totalVolatileOrganicCompoundsConcentrationMeasurement: {
-      measuredValue: state.tvoc,
-    },
-    temperatureMeasurement: {
-      measuredValue: typeof state.temperature === 'number' ? Math.round(state.temperature * 100) : undefined,
-    },
-    relativeHumidityMeasurement: {
-      measuredValue: typeof state.humidity === 'number' ? Math.round(state.humidity * 100) : undefined,
-    },
-    hepaFilterMonitoring: {
-      condition: state.hepaLife,
-      changeIndication: (state.hepaLife ?? 100) <= 5 ? 1 : 0,
-    },
-    activatedCarbonFilterMonitoring: {
-      condition: state.carbonLife,
-    },
   };
 }
 
+function sensorMatterParts(matter: MatterApiFacade, state: FP10State): MatterRegistration['parts'] {
+  const parts: MatterRegistration['parts'] = [];
+
+  if (matter.deviceTypes.AirQualitySensor) {
+    parts.push({
+      id: 'air-quality',
+      displayName: 'Air quality',
+      deviceType: matter.deviceTypes.AirQualitySensor,
+      clusters: {
+        airQuality: {
+          airQuality: matterAirQuality(state.pm25),
+        },
+      },
+    });
+  }
+
+  if (matter.deviceTypes.TemperatureSensor) {
+    parts.push({
+      id: 'temperature',
+      displayName: 'Temperature',
+      deviceType: matter.deviceTypes.TemperatureSensor,
+      clusters: {
+        temperatureMeasurement: {
+          measuredValue: typeof state.temperature === 'number' ? Math.round(state.temperature * 100) : null,
+        },
+      },
+    });
+  }
+
+  if (matter.deviceTypes.HumiditySensor) {
+    parts.push({
+      id: 'humidity',
+      displayName: 'Humidity',
+      deviceType: matter.deviceTypes.HumiditySensor,
+      clusters: {
+        relativeHumidityMeasurement: {
+          measuredValue: typeof state.humidity === 'number' ? Math.round(state.humidity * 100) : null,
+        },
+      },
+    });
+  }
+
+  return parts;
+}
+
+function stateToMatterUpdates(state: FP10State): Array<[string, Record<string, unknown>, string?]> {
+  return [
+    ['onOff', {
+      onOff: state.power === FP10_POWER_ON,
+    }],
+    ['fanControl', {
+      fanMode: state.mode === FP10_MODE_AUTO ? 5 : state.power === FP10_POWER_ON ? 4 : 0,
+      percentSetting: state.power === FP10_POWER_ON ? (state.fanSpeed ?? 0) * 10 : 0,
+      percentCurrent: state.power === FP10_POWER_ON ? (state.fanSpeed ?? 0) * 10 : 0,
+    }],
+    ['airQuality', {
+      airQuality: matterAirQuality(state.pm25),
+    }, 'air-quality'],
+    ['temperatureMeasurement', {
+      measuredValue: typeof state.temperature === 'number' ? Math.round(state.temperature * 100) : null,
+    }, 'temperature'],
+    ['relativeHumidityMeasurement', {
+      measuredValue: typeof state.humidity === 'number' ? Math.round(state.humidity * 100) : null,
+    }, 'humidity'],
+  ];
+}
+
+async function waitForMatterAccessory(matter: MatterApiFacade, uuid: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      const state = await matter.getAccessoryState(uuid, 'fanControl');
+      if (state) {
+        return true;
+      }
+    } catch {
+      // Homebridge may still be attaching the endpoint.
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  return false;
+}
+
 async function updateMatterState(
-  matter: { updateAccessoryState(uuid: string, cluster: string, attributes: Record<string, unknown>): Promise<void> },
+  log: Logging | undefined,
+  matter: MatterApiFacade,
   uuid: string,
   state: FP10State,
 ): Promise<void> {
-  const clusters = stateToMatterClusters(state);
-  await Promise.all(Object.entries(clusters).map(([cluster, attributes]) => {
-    return matter.updateAccessoryState(uuid, cluster, attributes as Record<string, unknown>);
-  }));
+  for (const [cluster, attributes, partId] of stateToMatterUpdates(state)) {
+    try {
+      await matter.updateAccessoryState(uuid, cluster, attributes, partId);
+    } catch (error) {
+      log?.debug('Matter state update skipped for %s/%s: %s', uuid, cluster, String(error));
+    }
+  }
 }
 
 function matterAirQuality(pm25 = 0): number {
