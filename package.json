@@ -1,0 +1,45 @@
+{
+  "name": "homebridge-dreame-fp10",
+  "displayName": "Dreame FP10 Air Purifier",
+  "version": "0.1.0",
+  "description": "Homebridge 2.0 plugin for the Dreame FP10 Air Purifier with HAP and Matter support.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "license": "MIT",
+  "keywords": [
+    "homebridge-plugin",
+    "homebridge",
+    "dreame",
+    "fp10",
+    "air-purifier",
+    "matter"
+  ],
+  "engines": {
+    "node": "^22 || ^24",
+    "homebridge": ">=2.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
+    "prepare": "npm run build"
+  },
+  "files": [
+    "dist",
+    "config.schema.json",
+    "README.md",
+    "docs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/iblur01/dreame-fp10-homebridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/iblur01/dreame-fp10-homebridge/issues"
+  },
+  "homepage": "https://github.com/iblur01/dreame-fp10-homebridge#readme",
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "homebridge": "^2.0.0",
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "pluginAlias": "DreameFP10",
+  "pluginType": "platform",
+  "singular": true,
+  "schema": {
+    "type": "object",
+    "required": ["username", "password"],
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "default": "Dreame FP10"
+      },
+      "username": {
+        "title": "Dreame email or phone",
+        "type": "string"
+      },
+      "password": {
+        "title": "Dreame password",
+        "type": "string"
+      },
+      "country": {
+        "title": "Dreame region",
+        "type": "string",
+        "default": "eu",
+        "oneOf": [
+          { "title": "Europe", "enum": ["eu"] },
+          { "title": "United States", "enum": ["us"] },
+          { "title": "China", "enum": ["cn"] },
+          { "title": "Singapore", "enum": ["sg"] },
+          { "title": "Korea", "enum": ["kr"] }
+        ]
+      },
+      "scanInterval": {
+        "title": "Polling interval",
+        "description": "Seconds between cloud polls.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 5,
+        "maximum": 60
+      },
+      "enableHap": {
+        "title": "Expose through HomeKit/HAP",
+        "type": "boolean",
+        "default": true
+      },
+      "enableMatter": {
+        "title": "Expose through Matter when the bridge has Matter enabled",
+        "type": "boolean",
+        "default": true
+      },
+      "devices": {
+        "title": "Device ids",
+        "description": "Optional allow-list of Dreame device ids. Leave empty to add all supported FP10 purifiers.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      }
+    }
+  }
+}
